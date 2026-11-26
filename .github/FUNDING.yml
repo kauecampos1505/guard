@@ -1,0 +1,12 @@
+# Patrocínio é opcional: o Guard é MIT e continuará gratuito.
+#
+# Descomente apenas a linha da plataforma que você realmente configurou.
+# Com tudo comentado e `custom` vazio, o GitHub não exibe o botão "Sponsor"
+# (um botão apontando para uma conta inexistente só gera 404).
+#
+# github: kauecampos1505
+# ko_fi: seu-usuario
+# buy_me_a_coffee: seu-usuario
+# pix: "chave-pix-aqui"   # formato livre, renderizado como link custom
+
+custom: []

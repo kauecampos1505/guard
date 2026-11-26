@@ -1,0 +1,11 @@
+# Caminhos que contêm dados fictícios de propósito (fixtures de teste,
+# exemplos de documentação e o projeto de demonstração do CI).
+# Não são vazamentos reais.
+tests/
+examples/
+README.md
+
+# Saída de build
+dist/
+build/
+*.egg-info/

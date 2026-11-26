@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guard-compliance"
+version = "0.2.0"
+description = "Encontra dados pessoais (LGPD/GDPR/CCPA), segredos e CVEs no seu código. Um comando, offline, sem conta."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "kauecampos1505" }]
+keywords = [
+    "compliance", "lgpd", "gdpr", "ccpa", "privacy", "pii",
+    "personal-data", "secret-scanning", "secrets", "cve", "vulnerability",
+    "sarif", "audit", "security", "brazil",
+]
+
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Legal Industry",
+    "Intended Audience :: Information Technology",
+    "Natural Language :: Portuguese",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/kauecampos1505/guard"
+Repository = "https://github.com/kauecampos1505/guard"
+Issues = "https://github.com/kauecampos1505/guard/issues"
+Changelog = "https://github.com/kauecampos1505/guard/blob/main/CHANGELOG.md"
+
+[project.scripts]
+guard = "guard_compliance:cli_analyze"
+
+[project.optional-dependencies]
+# Cobertura contínua de CVEs (consulta OSV/PyPA). Sem isso o Guard usa o
+# banco local e continua funcionando offline.
+audit = ["pip-audit>=2.7"]
+dev = ["pytest>=7.0", "build>=1.0", "twine>=4.0"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["guard_compliance"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

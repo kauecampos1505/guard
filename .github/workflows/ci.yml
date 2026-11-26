@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: testes (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  test-other-os:
+    name: testes (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  package:
+    name: build do pacote
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - name: instala o wheel num ambiente limpo
+        run: |
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install dist/*.whl
+          /tmp/venv/bin/guard --help
+          /tmp/venv/bin/python -c "import guard_compliance; print(guard_compliance.__name__)"
+
+  comportamento:
+    name: o Guard detecta de verdade
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+
+      - name: o próprio repositório deve passar
+        run: guard . --offline --check
+
+      - name: o projeto de exemplo deve reprovar
+        shell: bash
+        run: |
+          set +e
+          guard examples/sample_leaky_project --offline --check > /dev/null 2>&1
+          codigo=$?
+          set -e
+          echo "exit code: $codigo"
+          if [ "$codigo" -ne 1 ]; then
+            echo "::error::esperado exit 1 no projeto de exemplo, veio $codigo"
+            exit 1
+          fi
+
+      - name: a saída SARIF deve ser JSON válido
+        shell: bash
+        run: |
+          guard examples/sample_leaky_project --offline -s > /tmp/guard.sarif
+          python -c "import json; d=json.load(open('/tmp/guard.sarif')); print('resultados:', len(d['runs'][0]['results']))"
