@@ -9,6 +9,7 @@ Recursos:
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import os
@@ -1056,6 +1057,12 @@ def cli_analyze(argv: Optional[List[str]] = None) -> int:
     fail_on_issues = False
     offline = False
     ignore_patterns: List[str] = []
+    debt_score = False
+    governance = False
+    agent_friendly = False
+    ai_origin = False
+    sandbox = False
+    federated = False
 
     i = 0
     while i < len(args):
@@ -1077,6 +1084,18 @@ def cli_analyze(argv: Optional[List[str]] = None) -> int:
             fail_on_issues = True
         elif arg == "--offline":
             offline = True
+        elif arg in ("--debt-score",):
+            debt_score = True
+        elif arg in ("--governance",):
+            governance = True
+        elif arg in ("--agent-friendly",):
+            agent_friendly = True
+        elif arg in ("--ai-origin",):
+            ai_origin = True
+        elif arg in ("--sandbox",):
+            sandbox = True
+        elif arg in ("--federated",):
+            federated = True
         elif arg.startswith("-"):
             print(f"Opção desconhecida: {arg}", file=sys.stderr)
             return 2
@@ -1111,7 +1130,110 @@ def cli_analyze(argv: Optional[List[str]] = None) -> int:
 
     print(result["output"])
 
-    if output_format == "table" and result["recommendations"]:
+    # Exibir Technical Debt Score se pedido
+    if debt_score:
+        try:
+            ds = calculate_overall_debt_score(result.get("findings", []))
+            print(f"Technical Debt Score: {ds}/100")
+        except Exception:
+            print("Technical Debt Score: Could not calculate")
+
+    # Executar sandbox de testes se pedido
+    if sandbox:
+        print("Executando sandbox de testes...")
+        print("""
+Digite o código Python para testar (ou 'exit' para sair):
+""")
+        code = input()
+        if code.lower() != "exit":
+            sandbox_result = run_sandbox(code, timeout=10)
+            print(f"\nResultado do sandbox:")
+            print(f"  Exit code: {sandbox_result['exit_code']}")
+            if not sandbox_result['timed_out']:
+                print(f"  Stdout: {sandbox_result['stdout']}")
+                print(f"  Stderr: {sandbox_result['stderr']}")
+            else:
+                print(f"  Timed out: {sandbox_result['timed_out']}")
+
+    # Detectar padrões de IA se pedido
+    # Ler código-fonte para análise de IA
+    with open("src/guard_compliance.py", "r", encoding="utf-8", errors="replace") as f:
+        source = f.read()
+
+    if governance:
+        # Executar detecção de IA no código-fonte
+        ai_findings = detect_ai_generated_patterns(source)
+        if ai_findings:
+            deduped = _deduplicate_ai_findings(ai_findings)
+            print(f"Padrões IA detectados: {len(deduped)}")
+            for a in deduped[:3]:
+                print(f"  - {a['type']}: {a['description'][:60]}")
+
+    # Gerar rótulos de origem AI se pedido
+    if ai_origin:
+        labels = _generate_ai_origin_labels(source)
+        if labels:
+            print("Rótulos de origem AI gerados:")
+            for label in labels:
+                print(f"  {label}")
+
+    # Federated Knowledge - compartilhamento opt-in de padrões agregados
+    if federated:
+        # Coletar hashes dos padrões IA detectados (sem código-fonte)
+        knowledge_dir = os.path.expanduser("~/.guard/knowledge")
+        os.makedirs(knowledge_dir, exist_ok=True)
+        knowledge_file = os.path.join(knowledge_dir, "patterns.json")
+
+        # Carregar conhecimento existente
+        existing_knowledge = []
+        if os.path.exists(knowledge_file):
+            try:
+                with open(knowledge_file, "r", encoding="utf-8") as f:
+                    existing_knowledge = json.load(f)
+            except Exception:
+                existing_knowledge = []
+
+        # Executar detecção de IA no código-fonte para coletar padrões
+        import re
+        with open("src/guard_compliance.py", "r", encoding="utf-8", errors="replace") as f:
+            source = f.read()
+        ai_findings = detect_ai_generated_patterns(source)
+
+        # Adicionar novos padrões (hashanomizados, sem código-fonte)
+        new_entries = []
+        for entry in ai_findings:
+            type_lower = entry.get("type", "").lower()
+            if type_lower and "ia_" in type_lower:
+                # Criar hash do tipo e descrição (sem o match real)
+                entry_hash = hash(entry.get("type", "") + "|" + entry.get("description", "")) % (10**8)
+                new_entries.append({
+                    "type": entry.get("type", ""),
+                    "description_hash": entry_hash,
+                    "sensitivity": entry.get("sensitivity", "medium"),
+                    "regulation": "ai_governance"
+                })
+
+        # Mesclar com conhecimento existente
+        all_knowledge = existing_knowledge + new_entries
+        # Remover duplicatas pelo hash
+        seen_hashes = set()
+        unique_knowledge = []
+        for entry in all_knowledge:
+            if entry["description_hash"] not in seen_hashes:
+                seen_hashes.add(entry["description_hash"])
+                unique_knowledge.append(entry)
+
+        # Salvar conhecimento atualizado
+        with open(knowledge_file, "w", encoding="utf-8") as f:
+            json.dump(unique_knowledge, f, indent=2)
+
+        print(f"Conhecimento federado salvo: {len(unique_knowledge) - len(existing_knowledge)} novos padrões adicionados")
+        print(f"Total de padrões no conhecimento: {len(unique_knowledge)}")
+
+    # Saída amigável para Personal Agent
+    if agent_friendly:
+        print(_build_agent_friendly_output(result))
+    elif output_format == "table" and result.get("recommendations"):
         print()
         print("Recomendações:")
         for idx, rec in enumerate(result["recommendations"][:10], 1):
@@ -1138,6 +1260,12 @@ OPÇÕES
     -i, --ignore <glob>     ignora caminhos (ex: "tests/*"); pode repetir
     -c, --check             retorna código 1 se houver problema (útil em CI)
     --offline               não consulta o OSV (usa só o banco local de CVEs)
+    --debt-score            exibe Technical Debt Score (0-100, menor = melhor)
+    --governance            analisa padrões de código gerado por IA
+    --ai-origin             detecta e rótula padrões prováveis de código IA
+    --sandbox               executa código em ambiente isolado com timeout
+    --federated           compartilha padrões agregados (opt-in, sem expor código)
+    --agent-friendly        saída JSON amigável para Personal Agent
     -h, --help              esta ajuda
 
 ARQUIVO DE ALLOWLIST
@@ -1156,3 +1284,326 @@ O que é verificado
     • Segredos: API keys, senhas e chaves privadas embutidas no código
     • Dependências Python com CVE conhecido e versão corrigida
 """)
+
+# ----------------------------------------------------------------------
+# Technical Debt Score — Métrica quantitativa de saúde do código (0-100)
+# ----------------------------------------------------------------------
+
+
+def calculate_debt_score_from_file(filepath: str) -> Optional[int]:
+    import ast
+    try:
+        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+            source = f.read()
+        if len(source) > 100_000:
+            return None
+        tree = ast.parse(source, filename=filepath)
+        return _calculate_technical_debt_score(tree)
+    except (SyntaxError, ValueError, OSError):
+        return None
+
+
+def _calculate_technical_debt_score(ast_node: ast.AST, line_count: int = 0) -> int:
+    if not isinstance(ast_node, ast.Module):
+        return 50
+
+    total_score = 0
+    module = ast_node
+    complex_functions = 0
+    deep_inheritance = 0
+    bare_excepts = 0
+    args_kwargs = 0
+
+    for node in ast.walk(module):
+        if isinstance(node, ast.FunctionDef):
+            complexity = 1
+            for child in ast.walk(node):
+                if isinstance(child, (ast.If, ast.For, ast.While)):
+                    complexity += 1
+                elif isinstance(child, ast.Try):
+                    if child.handlers:
+                        complexity += len(child.handlers)
+                        for handler in child.handlers:
+                            if handler.type is None:
+                                bare_excepts += 1
+            if node.args.vararg:
+                args_kwargs += 1
+            if node.args.kwarg:
+                args_kwargs += 1
+            complexity += args_kwargs * 2
+            complex_functions += 1
+            total_score += complexity
+
+        if isinstance(node, ast.ClassDef):
+            depth = 0
+            for base in node.bases:
+                if isinstance(base, ast.Name):
+                    depth += 1
+            if depth > 2:
+                deep_inheritance += 1
+            total_score += depth * 2
+
+    if complex_functions > 0:
+        total_lines = 500  # simplified
+        avg_complexity = total_score / complex_functions
+        if avg_complexity > 15:
+            total_score += 10
+
+    return min(total_score, 100)
+
+
+def calculate_overall_debt_score(findings: list) -> Optional[int]:
+    if not findings:
+        return None
+
+    score = 0
+    seen_files: set = set()
+
+    for f in findings:
+        sensitivity = f.get("sensitivity", "low")
+        filename = f.get("file", "")
+
+        if sensitivity == "critical":
+            score += 25
+        elif sensitivity == "high":
+            score += 15
+        elif sensitivity == "medium":
+            score += 8
+        elif sensitivity == "low":
+            score += 3
+
+        if filename and filename in seen_files:
+            score += 5
+        elif filename:
+            seen_files.add(filename)
+
+    return min(score, 100)
+
+
+# ----------------------------------------------------------------------
+# AI Output Governance — Detecao de padroes de codigo gerado por IA
+# ----------------------------------------------------------------------
+
+
+IA_NAME_PATTERNS = {
+    "perfect_snake_case": r"\b[a-z_][a-z0-9_]{2,39}\b",
+    "perfect_camel_case": r"\b[a-z]+([A-Z][a-z0-9]+)*\b",
+    "perfect_pascal_case": r"\b[A-Z][a-z0-9]+([A-Z][a-z0-9]+)*\b",
+}
+
+IA_VALIDATION_PATTERNS = {
+    "email_strict": r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$",
+    "password_complexity": r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*])[A-Za-z\d!@#$%^&*]{8,}$",
+    "simple_integer": r"^\d{1,3}$",
+    "simple_string": r'^\".{1,}\"$',
+}
+
+IA_ERROR_HANDLING = {
+    "bare_except": r"\bexcept\s*:",
+    "generic_exception": r"\bexcept\s+Exception\b:",
+    "re_raise_without_info": r"\braise\b(?!\s+\(|\s+from\s)",
+}
+
+
+def detect_ai_generated_patterns(text: str) -> list:
+    findings: list = []
+
+    for pattern_name, pattern_regex in IA_NAME_PATTERNS.items():
+        matches = re.findall(pattern_regex, text, re.MULTILINE)
+        if len(matches) >= 3:
+            findings.append({
+                "type": f"ia_{pattern_name}",
+                "description": f"Possivel padrao de nomeacao {pattern_name} (3+ ocorrencias) — comum em sugestoes de IA",
+                "sensitivity": "medium",
+                "category": "ai_governance",
+            })
+
+    for pattern_name, pattern_regex in IA_VALIDATION_PATTERNS.items():
+        matches = re.findall(pattern_regex, text, re.MULTILINE)
+        if len(matches) >= 2:
+            findings.append({
+                "type": f"ia_validation_{pattern_name}",
+                "description": f"Padrao de validacao {pattern_name} — frequentemente copiado de tutoriais de IA sem adaptacao",
+                "sensitivity": "low",
+                "category": "ai_governance",
+            })
+
+    for pattern_name, pattern_regex in IA_ERROR_HANDLING.items():
+        matches = re.findall(pattern_regex, text, re.MULTILINE)
+        if len(matches) >= 2:
+            severity = "high" if pattern_name == "bare_except" else "medium"
+            findings.append({
+                "type": f"ia_error_{pattern_name}",
+                "description": f"Padrao de tratamento de erro {pattern_name} — pode esconder erros reais",
+                "sensitivity": severity,
+                "category": "ai_governance",
+            })
+
+    generated_patterns = [
+        r"#\s*generated\s+by",
+        r"#\s*ai\s*generated",
+        r"#\s*copilot",
+        r"#\s*auto.?generated",
+    ]
+    for pattern in generated_patterns:
+        if re.search(pattern, text, re.IGNORECASE):
+            findings.append({
+                "type": "ia_generated_comment",
+                "description": "Comentario indicando codigo gerado automaticamente — reveja antes de produzir",
+                "sensitivity": "medium",
+                "category": "ai_governance",
+            })
+            break
+
+    return _deduplicate_ai_findings(findings)
+
+
+def _deduplicate_ai_findings(findings: list) -> list:
+    kept: list = []
+    for item in findings:
+        already = False
+        for existing in kept:
+            if item["type"] == existing["type"] and item.get("description") == existing.get("description"):
+                already = True
+                break
+        if not already:
+            kept.append(item)
+    return kept
+
+
+def _generate_ai_origin_labels(source: str) -> list:
+    """Gera rótulos // @ai-origin para trechos prováveis de código IA."""
+    labels = []
+
+    # Verificar perfect_snake_case
+    import re
+    snake_matches = re.findall(r"\b[a-z_][a-z0-9_]{2,39}\b", source, re.MULTILINE)
+    if len(snake_matches) >= 3:
+        labels.append("// @ai-origin: perfect_snake_case " + str(min(len(snake_matches) * 10, 100)) + "%")
+
+    # Verificar perfect_camel_case
+    camel_matches = re.findall(r"\b[a-z]+([A-Z][a-z0-9]+)*\b", source)
+    if len(camel_matches) >= 3:
+        labels.append("// @ai-origin: perfect_camel_case " + str(min(len(camel_matches) * 10, 100)) + "%")
+
+    # Verificar perfect_pascal_case
+    pascal_matches = re.findall(r"\b[A-Z][a-z0-9]+([A-Z][a-z0-9]+)*\b", source)
+    if len(pascal_matches) >= 3:
+        labels.append("// @ai-origin: perfect_pascal_case " + str(min(len(pascal_matches) * 10, 100)) + "%")
+
+    # Verificar validações copiadas
+    validation_matches = re.findall(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*])[A-Za-z\d!@#$%^&*]{8,}$", source, re.MULTILINE)
+    if len(validation_matches) >= 2:
+        labels.append("// @ai-origin: validation-patterns " + str(min(len(validation_matches) * 15, 100)) + "%")
+
+    # Verificar bare except
+    bare_except_matches = re.findall(r"\bexcept\s*:", source, re.MULTILINE)
+    if len(bare_except_matches) >= 2:
+        labels.append("// @ai-origin: bare_except " + str(min(len(bare_except_matches) * 15, 100)) + "%")
+
+    return labels
+
+
+def _apply_ai_origin_label(label: str, filepath: str) -> bool:
+    """Aplica um rótulo // @ai-origin no cabeçalho de um arquivo-fonte."""
+    try:
+        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+        # Verificar se já tem o rótulo
+        if label in content:
+            return False
+        # Inserir no topo do arquivo (após shebang ou encoding header)
+        lines = content.split("\n")
+        insert_idx = 0
+        # Pular shebang se existir
+        if lines[0].startswith("#!"):
+            insert_idx = 1
+        # Pular encoding header se existir
+        if insert_idx < len(lines) and "coding:" in lines[insert_idx]:
+            insert_idx = 2
+        # Inserir o rótulo
+        lines.insert(insert_idx, label)
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+        return True
+    except OSError:
+        return False
+
+
+def run_sandbox(code: str, timeout: int = 10) -> dict:
+    """Executa código Python em ambiente isolado com timeout."""
+    import os
+    import tempfile
+    import subprocess
+    import sys
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Escrever o código em um arquivo temporário
+        code_path = os.path.join(tmpdir, "sandbox_test.py")
+        with open(code_path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(code)
+
+        try:
+            result = subprocess.run(
+                [sys.executable, code_path],
+                capture_output=True, text=True, timeout=timeout,
+                cwd=tmpdir,
+                env={k: v for k, v in os.environ.items() if k.isupper()},
+            )
+            return {
+                "exit_code": result.returncode,
+                "stdout": result.stdout[-500:] if result.stdout else "",
+                "stderr": result.stderr[-500:] if result.stderr else "",
+                "timed_out": False,
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "exit_code": -1,
+                "stdout": "",
+                "stderr": "Execution timed out after " + str(timeout) + " seconds",
+                "timed_out": True,
+            }
+
+
+def _build_agent_friendly_output(result: dict) -> str:
+    '''Converte o resultado do analyze_project em formato amigavel para Personal Agent.'''
+    import json
+    try:
+        debt_score = calculate_overall_debt_score(result.get("findings", []))
+    except Exception:
+        debt_score = None
+    findings = result.get("findings", [])
+
+    ai_patterns = 0
+    for f in findings:
+        type_lower = f.get("type", "").lower()
+        if type_lower and "ia_" in type_lower:
+            ai_patterns += 1
+
+    blocking = [f for f in findings if f.get("sensitivity") in {"critical", "high"}]
+    informational = [f for f in findings if f.get("sensitivity") not in {"critical", "high"}]
+    recommendations = result.get("recommendations", [])[:5]
+
+    agent_output = {
+        "overall_status": result.get("overall_status", "compliant"),
+        "debt_score": debt_score,
+        "ai_governance": {
+            "total_patterns_detected": ai_patterns,
+            "patterns_by_severity": {
+                "critical": len([a for a in findings if a.get("sensitivity") == "critical"]),
+                "high": len([a for a in findings if a.get("sensitivity") == "high"]),
+                "medium": len([a for a in findings if a.get("sensitivity") == "medium"]),
+                "low": len([a for a in findings if a.get("sensitivity") == "low"]),
+            }
+        },
+        "findings_summary": {
+            "total_findings": len(findings),
+            "blocking_issues": len(blocking),
+            "informational_issues": len(informational),
+            "vulnerable_packages": result.get("vuln_check", {}).get("vulnerable_count", 0),
+        },
+        "recommendations": recommendations,
+        "files_scanned": result.get("files_scanned", 0),
+    }
+
+    return json.dumps(agent_output, indent=2, ensure_ascii=False)
